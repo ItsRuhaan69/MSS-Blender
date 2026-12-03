@@ -50,7 +50,7 @@ export function BlenderScriptModal({ open, onClose }: BlenderScriptModalProps) {
               Blender 4.x Python Scene Generator
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
-              Builds all 10 collections, 180 × 120 × 8 cm diorama base, Cycles 1920×1080 AgX render setup, and 3 cameras.
+              Builds all 14 collections, 2 central Himalayan mountains, closed loop road, Cycles 1920×1080 (256 samples, AgX), 7+ cameras, and the interactive Blender Control Center panel.
             </p>
           </div>
           <div className="flex items-center gap-2">

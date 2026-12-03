@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export interface DetectionWavesRig {
   group: THREE.Group;
-  update: (elapsed: number, activeA: boolean, activeB: boolean) => void;
+  update: (elapsed: number, activeA: boolean, activeB: boolean, showWaves: boolean) => void;
   dispose: () => void;
 }
 
@@ -19,7 +19,7 @@ export function buildDetectionWaves(
   sensorDirB: THREE.Vector3,
 ): DetectionWavesRig {
   const group = new THREE.Group();
-  group.name = 'Detection Waves';
+  group.name = '10 — Ultrasonic Waves';
 
   const geos: THREE.BufferGeometry[] = [];
   const mats: THREE.Material[] = [];
@@ -28,7 +28,7 @@ export function buildDetectionWaves(
     name: string,
     origin: THREE.Vector3,
     dir: THREE.Vector3,
-  ): WaveArcInstance[] => {
+  ): { emitter: THREE.Group; arcs: WaveArcInstance[] } => {
     const emitter = new THREE.Group();
     emitter.name = name;
     emitter.position.copy(origin);
@@ -38,18 +38,16 @@ export function buildDetectionWaves(
     const arcCount = 4;
 
     for (let i = 0; i < arcCount; i++) {
-      // Subtle curved radar/ultrasonic arc oriented along +Z in emitter local space
-      const radius = 0.28 + i * 0.14;
-      const geo = new THREE.TorusGeometry(radius, 0.011, 8, 28, Math.PI * 0.42);
-      // Orient arc horizontally in X-Z plane centered around +Z
+      const radius = 0.24 + i * 0.13;
+      const geo = new THREE.TorusGeometry(radius, 0.0085, 8, 30, Math.PI * 0.42);
       geo.rotateX(Math.PI / 2);
       geo.rotateY(Math.PI * 0.5 - Math.PI * 0.21);
       geos.push(geo);
 
       const mat = new THREE.MeshBasicMaterial({
-        color: '#22d3ee',
+        color: '#38bdf8',
         transparent: true,
-        opacity: 0.65,
+        opacity: 0.42,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
@@ -68,30 +66,38 @@ export function buildDetectionWaves(
     }
 
     group.add(emitter);
-    return arcs;
+    return { emitter, arcs };
   };
 
-  const arcsA = createWaveEmitter('Road_A_Ultrasonic_Waves', sensorPosA, sensorDirA);
-  const arcsB = createWaveEmitter('Road_B_Ultrasonic_Waves', sensorPosB, sensorDirB);
+  const emitterA = createWaveEmitter('Road_A_Ultrasonic_Waves', sensorPosA, sensorDirA);
+  const emitterB = createWaveEmitter('Road_B_Ultrasonic_Waves', sensorPosB, sensorDirB);
 
-  const updateSet = (arcs: WaveArcInstance[], elapsed: number, active: boolean) => {
-    for (let i = 0; i < arcs.length; i++) {
-      const a = arcs[i];
-      // Cycle progress 0..1 smoothly outward along +Z
-      const p = (elapsed * 0.95 + a.phaseOffset) % 1;
-      const travelScale = 0.55 + p * 1.65;
+  const updateSet = (
+    item: { emitter: THREE.Group; arcs: WaveArcInstance[] },
+    elapsed: number,
+    active: boolean,
+    showWaves: boolean,
+  ) => {
+    const visible = active && showWaves;
+    item.emitter.visible = visible;
+    if (!visible) return;
+
+    for (let i = 0; i < item.arcs.length; i++) {
+      const a = item.arcs[i];
+      const p = (elapsed * 1.05 + a.phaseOffset) % 1;
+      const travelScale = 0.52 + p * 1.65;
       a.mesh.scale.setScalar(travelScale);
-      a.mesh.position.z = 0.04 + p * 0.72;
+      a.mesh.position.z = 0.04 + p * 0.85;
       const envelope = Math.sin(p * Math.PI);
-      a.mat.opacity = active ? 0.72 * envelope : 0.16 * envelope;
+      a.mat.opacity = 0.44 * envelope;
     }
   };
 
   return {
     group,
-    update: (elapsed: number, activeA: boolean, activeB: boolean) => {
-      updateSet(arcsA, elapsed, activeA);
-      updateSet(arcsB, elapsed, activeB);
+    update: (elapsed: number, activeA: boolean, activeB: boolean, showWaves: boolean) => {
+      updateSet(emitterA, elapsed, activeA, showWaves);
+      updateSet(emitterB, elapsed, activeB, showWaves);
     },
     dispose: () => {
       geos.forEach((g) => g.dispose());

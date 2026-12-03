@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   CAMERA_PRESETS,
   CameraPresetId,
+  SimulationControlsState,
   SimulationTelemetry,
 } from '../scene/constants';
 import { createDioramaScene, DioramaSceneHandle } from '../scene/dioramaBuilder';
@@ -11,13 +12,14 @@ import { createDioramaScene, DioramaSceneHandle } from '../scene/dioramaBuilder'
 export interface DioramaViewportHandle {
   capturePng: () => void;
   resetCars: () => void;
+  stepBlueCar: (deltaT: number) => void;
+  stepRedCar: (deltaT: number) => void;
 }
 
 interface DioramaViewportProps {
   activeCamera: CameraPresetId;
   cameraTransitionNonce: number;
-  simPlaying: boolean;
-  soundEnabled: boolean;
+  controlsState: SimulationControlsState;
   hiddenCollections: string[];
   onTelemetry: (telemetry: SimulationTelemetry) => void;
 }
@@ -42,8 +44,7 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
     {
       activeCamera,
       cameraTransitionNonce,
-      simPlaying,
-      soundEnabled,
+      controlsState,
       hiddenCollections,
       onTelemetry,
     },
@@ -52,11 +53,8 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
     const mountRef = useRef<HTMLDivElement | null>(null);
     const [contextError, setContextError] = useState<string | null>(null);
 
-    const simPlayingRef = useRef(simPlaying);
-    simPlayingRef.current = simPlaying;
-
-    const soundEnabledRef = useRef(soundEnabled);
-    soundEnabledRef.current = soundEnabled;
+    const controlsStateRef = useRef(controlsState);
+    controlsStateRef.current = controlsState;
 
     const onTelemetryRef = useRef(onTelemetry);
     onTelemetryRef.current = onTelemetry;
@@ -64,9 +62,8 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
     const dioramaRef = useRef<DioramaSceneHandle | null>(null);
     const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
     const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
-    const controlsRef = useRef<OrbitControls | null>(null);
+    const orbitRef = useRef<OrbitControls | null>(null);
 
-    // Smooth camera preset transition target
     const transitionRef = useRef<{
       active: boolean;
       pos: THREE.Vector3;
@@ -95,9 +92,14 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
       resetCars: () => {
         dioramaRef.current?.resetCars();
       },
+      stepBlueCar: (deltaT: number) => {
+        dioramaRef.current?.stepBlueCar(deltaT);
+      },
+      stepRedCar: (deltaT: number) => {
+        dioramaRef.current?.stepRedCar(deltaT);
+      },
     }));
 
-    // Trigger smooth camera glide when preset changes or user clicks active preset
     useEffect(() => {
       const preset = CAMERA_PRESETS[activeCamera];
       transitionRef.current = {
@@ -108,7 +110,6 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
       };
     }, [activeCamera, cameraTransitionNonce]);
 
-    // Sync collection visibility
     useEffect(() => {
       const diorama = dioramaRef.current;
       if (!diorama) return;
@@ -135,7 +136,7 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
 
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.12;
+      renderer.toneMappingExposure = 1.08;
       renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
       renderer.shadowMap.enabled = !isSoftwareGl;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -151,32 +152,30 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
         initialPreset.fov,
         Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
         0.1,
-        120,
+        140,
       );
       camera.position.set(...initialPreset.position);
       cameraRef.current = camera;
 
-      const controls = new OrbitControls(camera, renderer.domElement);
-      controls.target.set(...initialPreset.target);
-      controls.enableDamping = !isSoftwareGl;
-      controls.dampingFactor = 0.06;
-      controls.minDistance = 2.6;
-      controls.maxDistance = 32;
-      controls.maxPolarAngle = Math.PI * 0.485;
-      controls.minPolarAngle = 0.08;
-      controls.update();
-      controlsRef.current = controls;
+      const orbit = new OrbitControls(camera, renderer.domElement);
+      orbit.target.set(...initialPreset.target);
+      orbit.enableDamping = !isSoftwareGl;
+      orbit.dampingFactor = 0.06;
+      orbit.minDistance = 2.4;
+      orbit.maxDistance = 34;
+      orbit.maxPolarAngle = Math.PI * 0.485;
+      orbit.minPolarAngle = 0.06;
+      orbit.update();
+      orbitRef.current = orbit;
 
-      // Cancel camera preset glide immediately if user manually orbits
       const onControlsStart = () => {
         transitionRef.current.active = false;
       };
-      controls.addEventListener('start', onControlsStart);
+      orbit.addEventListener('start', onControlsStart);
 
       const diorama = createDioramaScene(renderer, isSoftwareGl);
       dioramaRef.current = diorama;
 
-      // Apply initial collection visibility
       Object.entries(diorama.collections).forEach(([name, grp]) => {
         grp.visible = !hiddenCollections.includes(name);
       });
@@ -243,7 +242,6 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
         const delta = Math.min(rawDelta, 0.1);
         elapsed += delta;
 
-        // Smooth camera preset interpolation using THREE.MathUtils.damp
         const tr = transitionRef.current;
         if (tr.active) {
           const lambda = 5.5;
@@ -251,9 +249,9 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
           camera.position.y = THREE.MathUtils.damp(camera.position.y, tr.pos.y, lambda, delta);
           camera.position.z = THREE.MathUtils.damp(camera.position.z, tr.pos.z, lambda, delta);
 
-          controls.target.x = THREE.MathUtils.damp(controls.target.x, tr.target.x, lambda, delta);
-          controls.target.y = THREE.MathUtils.damp(controls.target.y, tr.target.y, lambda, delta);
-          controls.target.z = THREE.MathUtils.damp(controls.target.z, tr.target.z, lambda, delta);
+          orbit.target.x = THREE.MathUtils.damp(orbit.target.x, tr.target.x, lambda, delta);
+          orbit.target.y = THREE.MathUtils.damp(orbit.target.y, tr.target.y, lambda, delta);
+          orbit.target.z = THREE.MathUtils.damp(orbit.target.z, tr.target.z, lambda, delta);
 
           if (Math.abs(camera.fov - tr.fov) > 0.05) {
             camera.fov = THREE.MathUtils.damp(camera.fov, tr.fov, lambda, delta);
@@ -262,26 +260,21 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
 
           if (
             camera.position.distanceTo(tr.pos) < 0.025 &&
-            controls.target.distanceTo(tr.target) < 0.025
+            orbit.target.distanceTo(tr.target) < 0.025
           ) {
             camera.position.copy(tr.pos);
-            controls.target.copy(tr.target);
+            orbit.target.copy(tr.target);
             camera.fov = tr.fov;
             camera.updateProjectionMatrix();
             tr.active = false;
           }
         }
 
-        controls.update();
+        orbit.update();
 
-        const telemetry = diorama.update(
-          delta,
-          elapsed,
-          simPlayingRef.current,
-          soundEnabledRef.current,
-        );
+        const telemetry = diorama.update(delta, elapsed, controlsStateRef.current);
 
-        if (now - lastTelemetryPush > 140) {
+        if (now - lastTelemetryPush > 120) {
           lastTelemetryPush = now;
           onTelemetryRef.current(telemetry);
         }
@@ -302,10 +295,10 @@ export const DioramaViewport = forwardRef<DioramaViewportHandle, DioramaViewport
         cancelAnimationFrame(frameId);
         clearTimeout(frameId);
         window.removeEventListener('resize', handleResize);
-        controls.removeEventListener('start', onControlsStart);
+        orbit.removeEventListener('start', onControlsStart);
         renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
         renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
-        controls.dispose();
+        orbit.dispose();
         diorama.dispose();
         renderer.dispose();
         if (renderer.domElement.parentNode === container) {

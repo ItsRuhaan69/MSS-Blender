@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { DIORAMA_SCALE, createRoadCurve } from './constants';
+import { DIORAMA_SCALE, createClosedRoadCurve } from './constants';
 import { ProceduralTextureSet } from './textures';
 
 export interface RoadBuildResult {
   roadGroup: THREE.Group;
-  signsGroup: THREE.Group;
+  guardrailsAndSignsGroup: THREE.Group;
   curve: THREE.CatmullRomCurve3;
   getFrameAt: (t: number) => {
     position: THREE.Vector3;
@@ -19,26 +19,41 @@ export interface RoadBuildResult {
 
 export function buildRoadAndSigns(textures: ProceduralTextureSet): RoadBuildResult {
   const roadGroup = new THREE.Group();
-  roadGroup.name = 'Road System';
+  roadGroup.name = '04 — Circular Road';
 
-  const signsGroup = new THREE.Group();
-  signsGroup.name = 'Warning Signs';
+  const guardrailsAndSignsGroup = new THREE.Group();
+  guardrailsAndSignsGroup.name = '06 — Guardrails and Signs';
 
-  const curve = createRoadCurve();
-  const halfW = DIORAMA_SCALE.roadWidth * 0.5; // 0.6
-  const segments = 180;
+  const curve = createClosedRoadCurve();
+  const halfW = DIORAMA_SCALE.roadWidth * 0.5;
+  const segments = 280;
   const worldUp = new THREE.Vector3(0, 1, 0);
 
-  const getFrameAt = (t: number) => {
+  const getFrameAt = (rawT: number) => {
+    const t = ((rawT % 1) + 1) % 1;
     const position = curve.getPointAt(t);
     const tangent = curve.getTangentAt(t).normalize();
     const flatTan = new THREE.Vector3(tangent.x, 0, tangent.z).normalize();
-    const right = new THREE.Vector3().crossVectors(flatTan, worldUp).normalize();
-    const normal = new THREE.Vector3().crossVectors(right, tangent).normalize();
+    const baseRight = new THREE.Vector3().crossVectors(flatTan, worldUp).normalize();
+
+    const dt = 0.015;
+    const tPrev = (((t - dt) % 1) + 1) % 1;
+    const tNext = (((t + dt) % 1) + 1) % 1;
+    const tanPrev = curve.getTangentAt(tPrev);
+    const tanNext = curve.getTangentAt(tNext);
+    const dTan = new THREE.Vector3(tanNext.x - tanPrev.x, 0, tanNext.z - tanPrev.z);
+    const bankAmount = THREE.MathUtils.clamp(dTan.dot(baseRight) * 0.16, -0.09, 0.09);
+
+    const normal = new THREE.Vector3()
+      .crossVectors(baseRight, tangent)
+      .addScaledVector(baseRight, bankAmount)
+      .normalize();
+    const right = new THREE.Vector3().crossVectors(tangent, normal).normalize();
+
     return { position, tangent, right, normal };
   };
 
-  // --- 1. Continuous Asphalt Road Ribbon (Top Surface + Curbs) ---
+  // --- 1. Continuous Closed Weathered Asphalt Ribbon (Albedo + Bump + Roughness Maps) ---
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -74,7 +89,10 @@ export function buildRoadAndSigns(textures: ProceduralTextureSet): RoadBuildResu
 
   const roadMat = new THREE.MeshStandardMaterial({
     map: textures.roadAsphalt,
-    roughness: 0.86,
+    bumpMap: textures.roadBump,
+    bumpScale: 0.025,
+    roughnessMap: textures.roadRoughness,
+    roughness: 0.92,
     metalness: 0.04,
     polygonOffset: true,
     polygonOffsetFactor: -1,
@@ -82,19 +100,19 @@ export function buildRoadAndSigns(textures: ProceduralTextureSet): RoadBuildResu
   });
 
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
-  roadMesh.name = 'Continuous_Hairpin_Asphalt_Road';
+  roadMesh.name = 'Continuous_Circular_Mountain_Road';
   roadMesh.receiveShadow = true;
   roadGroup.add(roadMesh);
 
-  // Road concrete side curb apron
+  // Weathered Mountain Gravel Shoulder & Retaining Curb Edge
   const curbPositions: number[] = [];
   const curbIndices: number[] = [];
-  const curbThickness = 0.08;
+  const curbThickness = 0.105;
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const { position, right, normal } = getFrameAt(t);
-    const lTop = position.clone().addScaledVector(right, -halfW - 0.04).addScaledVector(normal, 0.012);
-    const rTop = position.clone().addScaledVector(right, halfW + 0.04).addScaledVector(normal, 0.012);
+    const lTop = position.clone().addScaledVector(right, -halfW - 0.075).addScaledVector(normal, 0.008);
+    const rTop = position.clone().addScaledVector(right, halfW + 0.075).addScaledVector(normal, 0.008);
     const lBot = lTop.clone().add(new THREE.Vector3(0, -curbThickness, 0));
     const rBot = rTop.clone().add(new THREE.Vector3(0, -curbThickness, 0));
 
@@ -108,11 +126,8 @@ export function buildRoadAndSigns(textures: ProceduralTextureSet): RoadBuildResu
     if (i < segments) {
       const base = i * 4;
       const next = (i + 1) * 4;
-      // Left wall
       curbIndices.push(base, base + 1, next, next, base + 1, next + 1);
-      // Right wall
       curbIndices.push(base + 2, next + 2, base + 3, next + 2, next + 3, base + 3);
-      // Under/curb rim top
       curbIndices.push(base, next, base + 2, base + 2, next, next + 2);
     }
   }
@@ -120,107 +135,165 @@ export function buildRoadAndSigns(textures: ProceduralTextureSet): RoadBuildResu
   curbGeo.setAttribute('position', new THREE.Float32BufferAttribute(curbPositions, 3));
   curbGeo.setIndex(curbIndices);
   curbGeo.computeVertexNormals();
-  const curbMat = new THREE.MeshStandardMaterial({ color: '#474c54', roughness: 0.9, metalness: 0.08 });
+  const curbMat = new THREE.MeshStandardMaterial({
+    color: '#484a4d',
+    bumpMap: textures.terrainBump,
+    bumpScale: 0.025,
+    roughness: 0.94,
+    metalness: 0.03,
+  });
   const curbMesh = new THREE.Mesh(curbGeo, curbMat);
-  curbMesh.name = 'Road_Concrete_Curbs';
+  curbMesh.name = 'Road_Shoulders_And_Retaining_Edges';
   curbMesh.castShadow = true;
   curbMesh.receiveShadow = true;
   roadGroup.add(curbMesh);
 
-  // --- 2. Outer Metal Guardrails (W-beam rail + posts along valley/outer edge) ---
-  // For this curve (Road A left -> apex back -> Road B right), the OUTER valley edge is:
-  // 'right' vector points toward the inner island/valley? Wait:
-  // At t=0.0..0.5, tangent points (+X, -Z) (up-right toward apex).
-  // flatTan x worldUp = (+X, 0, -Z) x (0, 1, 0) = (+Z, 0, +X) -> points DOWN-RIGHT (toward front/center)!
-  // So `right` is the INNER island side, and `-right` is the OUTER cliff/mountain edge, EXCEPT near the outer valley approach!
-  // Let's add guardrails along BOTH outer shoulders on the curve approaches & outer hairpin bend where cliffs drop!
+  // --- 2. 06 — Corrugated Galvanized W-Beam Crash Barriers, Reflectors & Signs ---
   const railMat = new THREE.MeshStandardMaterial({
-    color: '#b8c2cc',
-    metalness: 0.78,
-    roughness: 0.32,
+    color: '#aeb8c4',
+    metalness: 0.84,
+    roughness: 0.34,
+    side: THREE.DoubleSide,
   });
   const postMat = new THREE.MeshStandardMaterial({
-    color: '#64748b',
-    metalness: 0.7,
-    roughness: 0.42,
+    color: '#525e6e',
+    metalness: 0.78,
+    roughness: 0.44,
+  });
+  const reflectorMat = new THREE.MeshStandardMaterial({
+    color: '#f59e0b',
+    emissive: '#d97706',
+    emissiveIntensity: 0.35,
+    roughness: 0.2,
+    metalness: 0.4,
   });
 
-  const buildGuardrailSide = (sideSign: number, tStart: number, tEnd: number, name: string) => {
-    const railPts: THREE.Vector3[] = [];
-    const postPositions: THREE.Vector3[] = [];
-    const railSamples = 56;
+  const disposableGeos: THREE.BufferGeometry[] = [roadGeo, curbGeo];
+  const disposableMats: THREE.Material[] = [roadMat, curbMat, railMat, postMat, reflectorMat];
+
+  // Build authentic W-beam corrugated cross-section barrier ribbon along arc
+  const buildWBeamGuardrail = (sideSign: number, tStart: number, tEnd: number, name: string) => {
+    const railSamples = 72;
+    // W-beam profile (local lateral offset outward, local height offset):
+    // 6-point corrugated cross-section: top lip, upper crest, center valley, lower crest, bottom lip
+    const profile: Array<[number, number]> = [
+      [0.0, 0.165],
+      [0.018 * sideSign, 0.150],
+      [-0.008 * sideSign, 0.130],
+      [0.018 * sideSign, 0.110],
+      [0.0, 0.095],
+    ];
+    const pLen = profile.length;
+    const rPos: number[] = [];
+    const rIdx: number[] = [];
+    const postFrames: Array<{ pos: THREE.Vector3; yaw: number }> = [];
+
     for (let i = 0; i <= railSamples; i++) {
       const t = tStart + (tEnd - tStart) * (i / railSamples);
-      const { position, right, normal } = getFrameAt(t);
-      const pt = position
-        .clone()
-        .addScaledVector(right, sideSign * (halfW + 0.03))
-        .addScaledVector(normal, 0.14);
-      railPts.push(pt);
-      if (i % 3 === 0) {
-        postPositions.push(
-          position.clone().addScaledVector(right, sideSign * (halfW + 0.03)),
-        );
+      const { position, right, normal, tangent } = getFrameAt(t);
+      const baseLat = sideSign * (halfW + 0.036);
+
+      for (let k = 0; k < pLen; k++) {
+        const [latOff, hOff] = profile[k];
+        const pt = position
+          .clone()
+          .addScaledVector(right, baseLat + latOff)
+          .addScaledVector(normal, hOff);
+        rPos.push(pt.x, pt.y, pt.z);
+      }
+
+      if (i % 4 === 0) {
+        postFrames.push({
+          pos: position.clone().addScaledVector(right, baseLat + sideSign * 0.022),
+          yaw: Math.atan2(tangent.x, tangent.z),
+        });
+      }
+
+      if (i < railSamples) {
+        const row = i * pLen;
+        const nextRow = (i + 1) * pLen;
+        for (let k = 0; k < pLen - 1; k++) {
+          rIdx.push(row + k, nextRow + k, row + k + 1);
+          rIdx.push(row + k + 1, nextRow + k, nextRow + k + 1);
+        }
       }
     }
-    const railCurve = new THREE.CatmullRomCurve3(railPts);
-    const railGeo = new THREE.TubeGeometry(railCurve, 64, 0.022, 6, false);
+
+    const railGeo = new THREE.BufferGeometry();
+    railGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+    railGeo.setIndex(rIdx);
+    railGeo.computeVertexNormals();
     const railMesh = new THREE.Mesh(railGeo, railMat);
     railMesh.name = name;
     railMesh.castShadow = true;
-    roadGroup.add(railMesh);
+    railMesh.receiveShadow = true;
+    guardrailsAndSignsGroup.add(railMesh);
 
-    const postGeo = new THREE.BoxGeometry(0.03, 0.19, 0.03);
-    const postInst = new THREE.InstancedMesh(postGeo, postMat, postPositions.length);
-    postInst.name = `${name}_Posts`;
+    // Steel I-beam support posts + top amber roadside delineator reflectors
+    const postGeo = new THREE.BoxGeometry(0.032, 0.21, 0.024);
+    const postInst = new THREE.InstancedMesh(postGeo, postMat, postFrames.length);
+    postInst.name = `${name}_IBeam_Posts`;
     postInst.castShadow = true;
+
+    const reflGeo = new THREE.BoxGeometry(0.024, 0.018, 0.014);
+    const reflInst = new THREE.InstancedMesh(reflGeo, reflectorMat, postFrames.length);
+    reflInst.name = `${name}_Reflectors`;
+
     const dummy = new THREE.Object3D();
-    postPositions.forEach((p, idx) => {
-      dummy.position.set(p.x, p.y + 0.08, p.z);
-      dummy.rotation.set(0, 0, 0);
+    postFrames.forEach((pf, idx) => {
+      dummy.position.set(pf.pos.x, pf.pos.y + 0.082, pf.pos.z);
+      dummy.rotation.set(0, pf.yaw, 0);
       dummy.updateMatrix();
       postInst.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(pf.pos.x, pf.pos.y + 0.185, pf.pos.z);
+      dummy.updateMatrix();
+      reflInst.setMatrixAt(idx, dummy.matrix);
     });
     postInst.instanceMatrix.needsUpdate = true;
+    reflInst.instanceMatrix.needsUpdate = true;
     postInst.computeBoundingSphere();
-    roadGroup.add(postInst);
+    reflInst.computeBoundingSphere();
+    guardrailsAndSignsGroup.add(postInst, reflInst);
 
-    return { railGeo, postGeo };
+    disposableGeos.push(railGeo, postGeo, reflGeo);
   };
 
-  const g1 = buildGuardrailSide(-1, 0.06, 0.94, 'Guardrail_Outer_Shoulder');
-  const g2 = buildGuardrailSide(1, 0.28, 0.72, 'Guardrail_Inner_Hairpin_Island');
+  buildWBeamGuardrail(1, 0.83, 1.17, 'WBeam_Crash_Barrier_Blind_Turn_Outer');
+  buildWBeamGuardrail(1, 0.23, 0.77, 'WBeam_Crash_Barrier_Mountain_Pass');
+  buildWBeamGuardrail(-1, 0.92, 1.08, 'WBeam_Crash_Barrier_Blind_Turn_Inner');
 
-  // --- 3. Reflective Road Markers (Amber & White Cat's-Eyes along center & edges) ---
-  const studCount = 34;
-  const studGeo = new THREE.BoxGeometry(0.045, 0.016, 0.045);
+  // Subtle amber reflective cat-eye road studs along centerline
+  const studCount = 54;
+  const studGeo = new THREE.BoxGeometry(0.036, 0.012, 0.036);
   const studMat = new THREE.MeshStandardMaterial({
     color: '#fbbf24',
     emissive: '#f59e0b',
-    emissiveIntensity: 0.45,
-    roughness: 0.25,
-    metalness: 0.4,
+    emissiveIntensity: 0.35,
+    roughness: 0.22,
+    metalness: 0.5,
   });
   const studInst = new THREE.InstancedMesh(studGeo, studMat, studCount);
-  studInst.name = 'Reflective_Road_Markers';
+  studInst.name = 'Reflective_Road_Studs';
   const studDummy = new THREE.Object3D();
   for (let i = 0; i < studCount; i++) {
-    const t = 0.05 + (i / (studCount - 1)) * 0.9;
+    const t = i / studCount;
     const { position, tangent } = getFrameAt(t);
-    studDummy.position.set(position.x, position.y + 0.02, position.z);
+    studDummy.position.set(position.x, position.y + 0.018, position.z);
     studDummy.rotation.set(0, Math.atan2(tangent.x, tangent.z), 0);
     studDummy.updateMatrix();
     studInst.setMatrixAt(i, studDummy.matrix);
   }
   studInst.instanceMatrix.needsUpdate = true;
   studInst.computeBoundingSphere();
-  roadGroup.add(studInst);
+  guardrailsAndSignsGroup.add(studInst);
+  disposableGeos.push(studGeo);
+  disposableMats.push(studMat);
 
-  // --- 4. Collection 6: Realistic Mountain-Road Warning Signs ---
-  const poleMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.8, roughness: 0.35 });
-  const signBackMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.65, roughness: 0.45 });
-  const disposableGeos: THREE.BufferGeometry[] = [roadGeo, curbGeo, g1.railGeo, g1.postGeo, g2.railGeo, g2.postGeo, studGeo];
-  const disposableMats: THREE.Material[] = [roadMat, curbMat, railMat, postMat, studMat, poleMat, signBackMat];
+  // Mountain-Road Warning Signs & Directional Chevrons
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.84, roughness: 0.32 });
+  const signBackMat = new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.7, roughness: 0.45 });
+  disposableMats.push(poleMat, signBackMat);
 
   const createRoadSign = (
     name: string,
@@ -238,22 +311,22 @@ export function buildRoadAndSigns(textures: ProceduralTextureSet): RoadBuildResu
     signGroup.position.copy(pos);
     signGroup.rotation.y = yaw;
 
-    const poleGeo = new THREE.CylinderGeometry(0.018, 0.022, poleH, 10);
+    const poleGeo = new THREE.CylinderGeometry(0.015, 0.019, poleH, 10);
     poleGeo.translate(0, poleH * 0.5, 0);
     const pole = new THREE.Mesh(poleGeo, poleMat);
     pole.castShadow = true;
     signGroup.add(pole);
 
-    const baseGeo = new THREE.CylinderGeometry(0.05, 0.055, 0.025, 12);
+    const baseGeo = new THREE.CylinderGeometry(0.044, 0.050, 0.025, 12);
     baseGeo.translate(0, 0.0125, 0);
     const base = new THREE.Mesh(baseGeo, poleMat);
     signGroup.add(base);
 
-    const plateGeo = new THREE.BoxGeometry(w, h, 0.022);
+    const plateGeo = new THREE.BoxGeometry(w, h, 0.018);
     const faceMat = new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: 0.32,
-      metalness: 0.15,
+      roughness: 0.34,
+      metalness: 0.14,
       emissive: emissiveTint,
       emissiveMap: emissiveIntensity > 0 ? tex : null,
       emissiveIntensity,
@@ -266,112 +339,113 @@ export function buildRoadAndSigns(textures: ProceduralTextureSet): RoadBuildResu
       faceMat,
       signBackMat,
     ]);
-    plate.position.y = poleH - h * 0.3;
+    plate.position.y = poleH - h * 0.25;
     plate.castShadow = true;
     signGroup.add(plate);
 
     disposableGeos.push(poleGeo, baseGeo, plateGeo);
     disposableMats.push(faceMat);
-    signsGroup.add(signGroup);
+    guardrailsAndSignsGroup.add(signGroup);
     return faceMat;
   };
 
-  // Hairpin Turn Sign near central blind apex
-  const apexFrame = getFrameAt(0.5);
-  createRoadSign(
-    'Sign_Sharp_Hairpin_Turn',
-    textures.signHairpin,
-    0.42,
-    0.42,
-    0.66,
-    apexFrame.position.clone().addScaledVector(apexFrame.right, 0.72),
-    0,
-  );
+  const chevronPositions = [
+    { t: 0.965, tex: textures.signChevronRight, yaw: 0.48 },
+    { t: 0.0, tex: textures.signBlindTurn, yaw: 0.0 },
+    { t: 0.035, tex: textures.signChevronLeft, yaw: -0.48 },
+  ];
+  chevronPositions.forEach((cp, idx) => {
+    const f = getFrameAt(cp.t);
+    createRoadSign(
+      `Blind_Turn_Sign_${idx + 1}`,
+      cp.tex,
+      0.34,
+      0.34,
+      0.56,
+      f.position.clone().addScaledVector(f.right, -0.74),
+      cp.yaw,
+    );
+  });
 
-  // Mountain Road Safety Sign at apex outer shoulder
+  const btFrame = getFrameAt(0.0);
   createRoadSign(
-    'Sign_Mountain_Road_Safety',
+    'Sign_Blind_Turn_Safety_Advisory',
     textures.signSafety,
-    0.52,
-    0.34,
-    0.68,
-    apexFrame.position.clone().addScaledVector(apexFrame.right, -0.76),
+    0.50,
+    0.32,
+    0.58,
+    btFrame.position.clone().addScaledVector(btFrame.right, 0.80),
     0,
   );
 
-  // Blind Turn Sign on Road A climb
-  const blindFrameA = getFrameAt(0.32);
+  const fSpeedA = getFrameAt(0.81);
   createRoadSign(
-    'Sign_Blind_Turn_RoadA',
-    textures.signBlindTurn,
-    0.36,
-    0.36,
-    0.62,
-    blindFrameA.position.clone().addScaledVector(blindFrameA.right, -0.76),
-    -0.65,
-  );
-
-  // Speed Limit 20 Sign on Road B approach
-  const speedFrameB = getFrameAt(0.68);
-  createRoadSign(
-    'Sign_Speed_Limit_20',
+    'Sign_Speed_Limit_RoadA',
     textures.signSpeedLimit,
-    0.36,
-    0.36,
-    0.62,
-    speedFrameB.position.clone().addScaledVector(speedFrameB.right, -0.76),
-    0.65,
+    0.34,
+    0.34,
+    0.58,
+    fSpeedA.position.clone().addScaledVector(fSpeedA.right, 0.72),
+    0.35,
+  );
+  const fSpeedB = getFrameAt(0.19);
+  createRoadSign(
+    'Sign_Speed_Limit_RoadB',
+    textures.signSpeedLimit,
+    0.34,
+    0.34,
+    0.58,
+    fSpeedB.position.clone().addScaledVector(fSpeedB.right, -0.72),
+    -0.35,
   );
 
-  // Station A "VEHICLE DETECTION SYSTEM" + "VEHICLE DETECTED" Signs
-  const stA = getFrameAt(0.15);
+  const fStA = getFrameAt(0.89);
   createRoadSign(
     'Sign_Vehicle_Detection_System_A',
     textures.signDetectionSystem,
-    0.54,
-    0.22,
-    0.54,
-    stA.position.clone().addScaledVector(stA.right, 0.88).add(new THREE.Vector3(-0.25, 0, 0.32)),
-    0.38,
+    0.52,
+    0.20,
+    0.50,
+    fStA.position.clone().addScaledVector(fStA.right, 0.82).add(new THREE.Vector3(-0.35, 0, 0.16)),
+    0.25,
   );
   const detectedPlacardMatA = createRoadSign(
     'Sign_Vehicle_Detected_A',
     textures.signVehicleDetected,
-    0.46,
-    0.16,
-    0.72,
-    stA.position.clone().addScaledVector(stA.right, 0.88).add(new THREE.Vector3(0.35, 0, -0.15)),
-    0.45,
+    0.44,
+    0.15,
+    0.66,
+    fStA.position.clone().addScaledVector(fStA.right, 0.82).add(new THREE.Vector3(0.32, 0, -0.05)),
+    0.25,
     '#ef4444',
-    0.7,
+    0.75,
   );
 
-  // Station B "VEHICLE DETECTION SYSTEM" + "VEHICLE DETECTED" Signs
-  const stB = getFrameAt(0.85);
+  const fStB = getFrameAt(0.11);
   createRoadSign(
     'Sign_Vehicle_Detection_System_B',
     textures.signDetectionSystem,
-    0.54,
-    0.22,
-    0.54,
-    stB.position.clone().addScaledVector(stB.right, 0.88).add(new THREE.Vector3(0.25, 0, 0.32)),
-    -0.38,
+    0.52,
+    0.20,
+    0.50,
+    fStB.position.clone().addScaledVector(fStB.right, -0.82).add(new THREE.Vector3(0.35, 0, 0.16)),
+    -0.25,
   );
   const detectedPlacardMatB = createRoadSign(
     'Sign_Vehicle_Detected_B',
     textures.signVehicleDetected,
-    0.46,
-    0.16,
-    0.72,
-    stB.position.clone().addScaledVector(stB.right, 0.88).add(new THREE.Vector3(-0.35, 0, -0.15)),
-    -0.45,
+    0.44,
+    0.15,
+    0.66,
+    fStB.position.clone().addScaledVector(fStB.right, -0.82).add(new THREE.Vector3(-0.32, 0, -0.05)),
+    -0.25,
     '#ef4444',
-    0.7,
+    0.75,
   );
 
   return {
     roadGroup,
-    signsGroup,
+    guardrailsAndSignsGroup,
     curve,
     getFrameAt,
     detectedPlacardMatA,
